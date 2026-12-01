@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: "Please cite this software using these metadata."
+type: software
+title: "BarberFlow"
+
+authors:
+  - family-names: "Figueiró"
+    given-names: "Enzo Casaes"
+  - family-names: "Comam"
+    given-names: "Gustavo Nascimento"
+  - family-names: "Valeriano"
+    given-names: "Gustavo Tadeu Melgaço"
+  - family-names: "Botelho"
+    given-names: "Sofia de Abreu"
+  - family-names: "Cardoso"
+    given-names: "Vinicius Fernandes Soares"
+  - name-suffix: "Professor"
+    affiliation: "PUC Minas"
+    family-names: "Veloso"
+    given-names: "Eveline Alonso"
+  - name-suffix: "Professor"
+    affiliation: "PUC Minas"
+    family-names: "de Carvalho"
+    given-names: "Juliana Amaral Baroni"
+
+keywords:
+  - "Barbearia"
+  - "Agendamento"
+  - "Gestão de serviços"
+  - "Pequenos negócios"
+  - "Aplicação web"
+
+repository-code: "https://github.com/ICEI-PUC-Minas-PMGES-TI/pmg-es-2026-2-ti3-9545100-silva-barbearia"
+license: CC-BY-4.0
+version: 1.0.0
+date-released: "2026-11-02"

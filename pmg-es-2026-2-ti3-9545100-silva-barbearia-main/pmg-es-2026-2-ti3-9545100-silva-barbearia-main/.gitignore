@@ -1,0 +1,15 @@
+# Dependências e saídas de build
+node_modules/
+dist/
+coverage/
+.vite/
+
+# Configuração local e segredos (use os arquivos .env.example como modelo)
+.env
+
+# Logs
+*.log
+
+# Resultados dos testes de aceitação (Playwright)
+Codigo/front/test-results/
+Codigo/front/playwright-report/

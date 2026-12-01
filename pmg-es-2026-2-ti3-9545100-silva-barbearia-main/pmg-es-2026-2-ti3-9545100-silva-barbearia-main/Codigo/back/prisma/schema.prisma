@@ -1,0 +1,128 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CLIENTE
+  ADMIN
+  BARBEIRO
+}
+
+enum DiaSemana {
+  SEGUNDA
+  TERCA
+  QUARTA
+  QUINTA
+  SEXTA
+  SABADO
+  DOMINGO
+}
+
+enum StatusAgendamento {
+  PENDENTE
+  CONFIRMADO
+  CONCLUIDO
+  CANCELADO
+}
+
+model Usuario {
+  id                    String                  @id @default(uuid())
+  nome                  String
+  email                 String                  @unique
+  senhaHash             String
+  role                  Role                    @default(CLIENTE)
+  telefone              String?
+  createdAt             DateTime                @default(now())
+  updatedAt             DateTime                @updatedAt
+  horarios              Horario[]
+  agendamentosCliente   Agendamento[]           @relation("ClienteAgendamentos")
+  agendamentosBarbeiro  Agendamento[]           @relation("BarbeiroAgendamentos")
+  pagamentosRegistrados Pagamento[]             @relation("PagamentosRegistrados")
+  codigoRedefinicao     CodigoRedefinicaoSenha?
+}
+
+// Código de verificação enviado por e-mail para redefinir a senha (um ativo por usuário).
+model CodigoRedefinicaoSenha {
+  id         String   @id @default(uuid())
+  usuarioId  String   @unique
+  usuario    Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  codigoHash String
+  expiraEm   DateTime
+  tentativas Int      @default(0)
+  enviadoEm  DateTime @default(now())
+}
+
+model Horario {
+  id           String    @id @default(uuid())
+  barbeiroId   String
+  barbeiro     Usuario   @relation(fields: [barbeiroId], references: [id], onDelete: Cascade)
+  diaSemana    DiaSemana
+  horaInicio   String // formato HH:mm
+  horaFim      String // formato HH:mm
+  almocoInicio String? // formato HH:mm — intervalo de almoço opcional
+  almocoFim    String? // formato HH:mm
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([barbeiroId, diaSemana])
+}
+
+model Servico {
+  id           String        @id @default(uuid())
+  nome         String
+  preco        Decimal       @db.Decimal(10, 2)
+  duracao      Int // duração em minutos
+  descricao    String?
+  ativo        Boolean       @default(true)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  agendamentos Agendamento[]
+}
+
+model Agendamento {
+  id                 String            @id @default(uuid())
+  clienteId          String            @map("cliente_id")
+  barbeiroId         String            @map("barbeiro_id")
+  servicoId          String            @map("servico_id")
+  cliente            Usuario           @relation("ClienteAgendamentos", fields: [clienteId], references: [id], onDelete: Restrict)
+  barbeiro           Usuario           @relation("BarbeiroAgendamentos", fields: [barbeiroId], references: [id], onDelete: Restrict)
+  servico            Servico           @relation(fields: [servicoId], references: [id], onDelete: Restrict)
+  dataHora           DateTime          @map("data_hora") @db.Timestamptz(3)
+  dataFim            DateTime          @map("data_fim") @db.Timestamptz(3)
+  duracao            Int
+  precoTotal         Decimal           @map("preco_total") @db.Decimal(10, 2)
+  status             StatusAgendamento @default(PENDENTE)
+  motivoCancelamento String?           @map("motivo_cancelamento") @db.VarChar(1000)
+  observacoes        String?           @db.VarChar(1000)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  pagamento          Pagamento?
+
+  @@index([clienteId, dataHora])
+  @@index([barbeiroId, dataHora, dataFim])
+}
+
+model Pagamento {
+  id              String         @id @default(uuid())
+  agendamentoId   String         @unique
+  registradoPorId String
+  valor           Decimal        @db.Decimal(10, 2)
+  formaPagamento  FormaPagamento
+  dataPagamento   DateTime       @default(now())
+  createdAt       DateTime       @default(now())
+
+  agendamento   Agendamento @relation(fields: [agendamentoId], references: [id], onDelete: Restrict)
+  registradoPor Usuario     @relation("PagamentosRegistrados", fields: [registradoPorId], references: [id], onDelete: Restrict)
+}
+
+enum FormaPagamento {
+  PIX
+  DINHEIRO
+  CARTAO_CREDITO
+  CARTAO_DEBITO
+}

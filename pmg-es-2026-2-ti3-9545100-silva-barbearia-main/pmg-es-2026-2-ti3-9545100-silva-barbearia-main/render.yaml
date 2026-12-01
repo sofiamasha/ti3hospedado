@@ -1,0 +1,44 @@
+# Blueprint do Render para o BarberFlow (produção).
+# As imagens são construídas e publicadas no GHCR pelo pipeline (.github/workflows/pipeline.yml);
+# o Render apenas executa a imagem indicada pelo deploy hook. Por isso autoDeploy: false.
+databases:
+  - name: barberflow-db
+    plan: free
+    databaseName: barberflow
+    user: barberflow
+
+services:
+  - type: web
+    name: barberflow-api
+    runtime: image
+    plan: free
+    autoDeploy: false
+    image:
+      # Troque OWNER pelo seu usuário/organização do GitHub (em minúsculas).
+      url: ghcr.io/OWNER/barberflow-api:latest
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: barberflow-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        # URL pública do front no Render (ajuste se usar domínio próprio).
+        value: https://barberflow-web.onrender.com
+      - key: TRUST_PROXY
+        value: "1"
+
+  - type: web
+    name: barberflow-web
+    runtime: image
+    plan: free
+    autoDeploy: false
+    image:
+      # Troque OWNER pelo seu usuário/organização do GitHub (em minúsculas).
+      url: ghcr.io/OWNER/barberflow-web:latest
+    envVars:
+      - key: API_UPSTREAM
+        # URL pública da API no Render; o nginx do front repassa /api/ para ela.
+        value: https://barberflow-api.onrender.com

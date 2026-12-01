@@ -1,0 +1,66 @@
+# Ambiente local do BarberFlow.
+#   docker compose up -d                       -> só infraestrutura (PostgreSQL + Mailpit) para o `npm run dev`
+#   docker compose --profile app up -d --build -> sistema completo em containers (API + front)
+#
+# Credenciais abaixo são exclusivamente de desenvolvimento local.
+name: barberflow
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: barberflow
+      POSTGRES_PASSWORD: barberflow
+      POSTGRES_DB: barberflow
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U barberflow -d barberflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    ports:
+      - "1025:1025" # SMTP
+      - "8025:8025" # caixa de entrada web
+
+  api:
+    profiles: ["app"]
+    build:
+      context: ./Codigo/back
+      args:
+        APP_VERSION: local
+    environment:
+      DATABASE_URL: postgresql://barberflow:barberflow@db:5432/barberflow?schema=public
+      JWT_SECRET: segredo-local-do-compose-com-mais-de-32-caracteres
+      CORS_ORIGIN: http://localhost:8081
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      TRUST_PROXY: "1"
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  web:
+    profiles: ["app"]
+    build:
+      context: ./Codigo/front
+      args:
+        APP_VERSION: local
+    environment:
+      API_UPSTREAM: http://api:8080
+    ports:
+      - "8081:80"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:

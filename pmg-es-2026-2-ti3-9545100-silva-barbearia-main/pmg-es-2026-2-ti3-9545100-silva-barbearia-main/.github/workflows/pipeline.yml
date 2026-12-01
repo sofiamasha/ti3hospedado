@@ -1,0 +1,211 @@
+# Pipeline de implantação do BarberFlow
+# Disparado a cada commit (push) na branch principal. Também roda em Pull Requests
+# para a main (somente as etapas de verificação — o lançamento só ocorre na main).
+#
+#   1. Etapa de Commit ........ build da API e do front + testes de unidade e de integração
+#   2. Etapa de Aceitação ..... testes de aceitação E2E (Playwright) com o sistema completo
+#   3. Etapa de Lançamento .... imagens Docker versionadas no GHCR + implantação no Render
+name: Pipeline de Implantação
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22"
+  TEST_DATABASE_URL: postgresql://barberflow:barberflow@localhost:5432/req6_test?schema=public
+
+jobs:
+  commit:
+    name: "1 · Commit: build + unidade + integração"
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: barberflow
+          POSTGRES_PASSWORD: barberflow
+          POSTGRES_DB: req6_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U barberflow" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            Codigo/back/package-lock.json
+            Codigo/front/package-lock.json
+      - name: Instalar dependências (API)
+        working-directory: Codigo/back
+        run: npm ci
+      - name: Build da API (prisma generate + tsc)
+        working-directory: Codigo/back
+        run: npm run build
+      - name: Verificação de tipos (código + testes)
+        working-directory: Codigo/back
+        run: npm run typecheck
+      - name: Testes de unidade
+        working-directory: Codigo/back
+        run: npm run test:unit
+      - name: Testes de integração (API + PostgreSQL)
+        working-directory: Codigo/back
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: npm run test:integration
+      - name: Instalar dependências (Front)
+        working-directory: Codigo/front
+        run: npm ci
+      - name: Build do front (tsc + vite)
+        working-directory: Codigo/front
+        run: npm run build
+      - name: Publicar artefatos de build
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ github.sha }}
+          path: |
+            Codigo/back/dist
+            Codigo/front/dist
+          retention-days: 7
+
+  aceitacao:
+    name: "2 · Aceitação: testes E2E (Playwright)"
+    needs: commit
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: barberflow
+          POSTGRES_PASSWORD: barberflow
+          POSTGRES_DB: req6_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U barberflow" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            Codigo/back/package-lock.json
+            Codigo/front/package-lock.json
+      - name: Preparar API e banco de testes
+        working-directory: Codigo/back
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: |
+          npm ci
+          npx prisma generate
+          npx prisma migrate deploy
+      - name: Instalar front e navegador do Playwright
+        working-directory: Codigo/front
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Executar testes de aceitação (desktop + mobile)
+        working-directory: Codigo/front
+        run: npm run test:acceptance
+      - name: Relatório do Playwright
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ github.sha }}
+          path: |
+            Codigo/front/playwright-report
+            Codigo/front/test-results
+          retention-days: 14
+
+  lancamento:
+    name: "3 · Lançamento: Docker + implantação"
+    needs: aceitacao
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: producao
+      url: ${{ vars.APP_URL }}
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Definir versão do release (SemVer do package.json + nº da execução)
+        id: versao
+        run: |
+          BASE=$(node -p "require('./Codigo/back/package.json').version")
+          echo "versao=${BASE}+build.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${BASE}-build.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Login no GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build e push da imagem da API
+        uses: docker/build-push-action@v6
+        with:
+          context: Codigo/back
+          push: true
+          build-args: APP_VERSION=${{ steps.versao.outputs.versao }}
+          tags: |
+            ghcr.io/${{ steps.versao.outputs.owner }}/barberflow-api:${{ github.sha }}
+            ghcr.io/${{ steps.versao.outputs.owner }}/barberflow-api:${{ steps.versao.outputs.tag }}
+            ghcr.io/${{ steps.versao.outputs.owner }}/barberflow-api:latest
+      - name: Build e push da imagem do front
+        uses: docker/build-push-action@v6
+        with:
+          context: Codigo/front
+          push: true
+          build-args: APP_VERSION=${{ steps.versao.outputs.versao }}
+          tags: |
+            ghcr.io/${{ steps.versao.outputs.owner }}/barberflow-web:${{ github.sha }}
+            ghcr.io/${{ steps.versao.outputs.owner }}/barberflow-web:${{ steps.versao.outputs.tag }}
+            ghcr.io/${{ steps.versao.outputs.owner }}/barberflow-web:latest
+      - name: Marcar baseline de produção (tag Git)
+        run: |
+          git tag "${{ steps.versao.outputs.tag }}" "${{ github.sha }}"
+          git push origin "${{ steps.versao.outputs.tag }}"
+      - name: Implantar no Render (deploy hooks)
+        env:
+          HOOK_API: ${{ secrets.RENDER_DEPLOY_HOOK_API }}
+          HOOK_WEB: ${{ secrets.RENDER_DEPLOY_HOOK_WEB }}
+        run: |
+          if [ -z "$HOOK_API" ] || [ -z "$HOOK_WEB" ]; then
+            echo "::warning::Deploy hooks do Render não configurados — imagens publicadas no GHCR, implantação remota pulada."
+            exit 0
+          fi
+          IMG_API=$(jq -rn --arg v "ghcr.io/${{ steps.versao.outputs.owner }}/barberflow-api:${{ steps.versao.outputs.tag }}" '$v|@uri')
+          IMG_WEB=$(jq -rn --arg v "ghcr.io/${{ steps.versao.outputs.owner }}/barberflow-web:${{ steps.versao.outputs.tag }}" '$v|@uri')
+          curl -fsS -X POST "${HOOK_API}&imgURL=${IMG_API}"
+          curl -fsS -X POST "${HOOK_WEB}&imgURL=${IMG_WEB}"
+      - name: Smoke test em produção (health check)
+        if: vars.API_URL != ''
+        run: |
+          for i in $(seq 1 30); do
+            RESP=$(curl -fsS "${{ vars.API_URL }}/api/health" || true)
+            if echo "$RESP" | grep -q '"status":"ok"' && echo "$RESP" | grep -q '"versao":"${{ steps.versao.outputs.versao }}"'; then
+              echo "Versão ${{ steps.versao.outputs.versao }} saudável em produção"; exit 0
+            fi
+            echo "Aguardando a nova versão subir ($i/30): $RESP"; sleep 20
+          done
+          echo "::error::API não respondeu ao health check após a implantação"; exit 1
+      - name: Resumo do lançamento
+        run: |
+          {
+            echo "## 🚀 Release ${{ steps.versao.outputs.tag }}"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Imagem API: \`ghcr.io/${{ steps.versao.outputs.owner }}/barberflow-api:${{ steps.versao.outputs.tag }}\`"
+            echo "- Imagem Web: \`ghcr.io/${{ steps.versao.outputs.owner }}/barberflow-web:${{ steps.versao.outputs.tag }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
